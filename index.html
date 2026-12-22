@@ -110,6 +110,9 @@
             border-color: #ffd700;
         }
         .card img { width: 100%; height: 180px; object-fit: cover; }
+        .card img[src*="Cat_scratching_tire"] { object-position: 50% 10%; }
+        .creditos { text-align: center; font-size: 0.75rem; opacity: 0.7; padding: 16px 80px 24px; }
+        .creditos a { color: inherit; }
         .card-content { padding: 16px; flex: 1; display: flex; flex-direction: column; }
         .card-content h3 { font-size: 1.25rem; margin-bottom: 10px; font-family: 'Playfair Display', serif; font-weight: 600; line-height: 1.3; color: #fff; }
         .titular     { color: inherit; text-decoration: none; transition: color 0.2s; }
@@ -190,6 +193,7 @@
     </div>
 
     <button id="load-more">Cargar más</button>
+    <p class="creditos">Foto de repuesto del gato y la rueda: <a href="https://commons.wikimedia.org/wiki/File:Cat_scratching_tire.jpg" target="_blank" rel="noopener noreferrer">pelican</a>, <a href="https://creativecommons.org/licenses/by-sa/2.0/deed.es" target="_blank" rel="noopener noreferrer">CC BY-SA 2.0</a></p>
     <button id="lang-toggle" title="Cambiar idioma"><i class="fas fa-language"></i></button>
 
     <script>
@@ -306,7 +310,8 @@
         }
 
         const catImages = [
-            'https://images.unsplash.com/photo-1533738363-b7f9aef128ce?w=400&h=250&fit=crop&auto=format&q=80',
+            // Gato afilándose las uñas en una rueda: pelican, CC BY-SA 2.0 (crédito al pie de la página)
+            'https://upload.wikimedia.org/wikipedia/commons/thumb/5/54/Cat_scratching_tire.jpg/960px-Cat_scratching_tire.jpg',
             'https://images.unsplash.com/photo-1526336024174-e58f5cdd8e13?w=400&h=250&fit=crop&auto=format&q=80',
             'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=400&h=250&fit=crop&auto=format&q=80'
         ];
