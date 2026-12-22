@@ -112,6 +112,8 @@
         .card img { width: 100%; height: 180px; object-fit: cover; }
         .card-content { padding: 16px; flex: 1; display: flex; flex-direction: column; }
         .card-content h3 { font-size: 1.25rem; margin-bottom: 10px; font-family: 'Playfair Display', serif; font-weight: 600; line-height: 1.3; color: #fff; }
+        .titular     { color: inherit; text-decoration: none; transition: color 0.2s; }
+        .titular:hover, .titular:focus-visible { color: var(--accent-soft); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
         .source      { font-size: 0.85rem; color: var(--accent);    margin-bottom: 8px; font-weight: 500; }
         .date        { font-size: 0.8rem;  color: var(--secondary); margin-bottom: 8px; }
         .description { font-size: 0.9rem;  color: var(--muted);     margin-bottom: 12px; flex-grow: 1; }
@@ -204,14 +206,29 @@
             ]
         };
 
-        const catKeywords = [
-            'gato', 'gatos', 'felino', 'felinos', 'gatito', 'gatitos', 'minino',
-            'cat', 'cats', 'feline', 'felines', 'kitten', 'kittens', 'kitty',
-            'persa', 'siamés', 'siamese', 'maine coon', 'bengal', 'ragdoll',
-            'scottish fold', 'sphynx', 'abisinio', 'abyssinian', 'birman', 'angora',
-            'pet cat', 'house cat', 'mascota felina', 'litter box', 'scratching post',
-            'cat food', 'cat care', 'feline health', 'ronroneo', 'maullido', 'purr', 'meow'
-        ];
+        // Fuentes que solo hablan de gatos: sus noticias no necesitan filtro.
+        const SOLO_GATOS = /(^|\.)(iheartcats|catster)\.com$/;
+
+        // Consultas por tandas: la primera al abrir, las demás con «Cargar más».
+        const CONSULTAS = {
+            es: [
+                { gnews: 'gatos OR gatitos',
+                  newsapi: '(gatos OR gatitos OR gatito OR felinos OR felinas) AND (mascota OR mascotas OR veterinario OR veterinaria OR veterinarios OR adopción OR protectora OR dueños)' },
+                { gnews: '(gato OR gata OR felino) AND (mascota OR veterinario OR rescate OR raza)',
+                  newsapi: '("tu gato" OR "su gato" OR "un gato" OR "los gatos" OR "una gata") NOT "gato por liebre" NOT "gato y al ratón" NOT "gato encerrado"' },
+                { gnews: '"colonias felinas" OR "colonia felina" OR "razas de gatos" OR "gatos callejeros"',
+                  newsapi: '"colonias felinas" OR "razas de gatos" OR "gatos callejeros" OR "gato doméstico" OR "gatos domésticos" OR ronroneo' }
+            ],
+            en: [
+                { gnews: '(cat OR cats) AND (feline OR kitten OR kittens)',
+                  newsapi: '(cats OR kitten OR kittens) AND (feline OR shelter OR veterinarian OR adoption OR purr)' },
+                { gnews: '"your cat" OR "cat owners" OR "rescue cat"',
+                  newsapi: '"your cat" OR "cat owners" OR "rescue cat" OR "cat breed" OR "cat breeds"' },
+                { gnews: '"cat behavior" OR "cat behaviour" OR "stray cats" OR "feral cats"',
+                  newsapi: '"cat behavior" OR "cat behaviour" OR "stray cats" OR "feral cats" OR "cat lovers"' }
+            ]
+        };
+        const MIN_TARJETAS = 9;   // si una tanda deja menos, se pide la siguiente
 
         // ── Estado y DOM ─────────────────────────────────────────────────────────
         const DOM = {
@@ -224,12 +241,11 @@
         };
 
         const state = {
-            page:          { es: 1, en: 1 },
+            tanda:         { es: 0, en: 0 },
             viewMode:      'es',
             isLoading:     false,
             seenIds:       new Set(),
-            allNewsLoaded: { es: false, en: false },
-            rssFallback:   { es: false, en: false }
+            allNewsLoaded: { es: false, en: false }
         };
 
         // ── Helpers ──────────────────────────────────────────────────────────────
@@ -237,9 +253,56 @@
             return (article.title || '').substring(0, 50).toLowerCase();
         }
 
+        // ── Filtro: ¿la noticia va de gatos? ─────────────────────────────────────
+        const sinTildes = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[’`]/g, "'").replace(/\s+/g, ' ');
+
+        // Frases hechas, lugares, marcas y equipos donde «gato» o «cat» no es un gato.
+        const FALSOS_GATOS = [
+            /(d[aeio]\w* |dando |colar\w* )?gato por liebre/g, /gatos? encerrados?/g,
+            /(al |del |el )?(juego del )?gato y (al |el |del )?raton/g, /raton y (al |el |del )?gato/g,
+            /(tres|cinco|3|5) pies al gato/g, /cascabel al gato/g, /gato al agua/g, /cuatro gatos/g,
+            /gato escaldado/g, /curiosidad mato al gato/g, /como (el )?perros? y gatos?/g, /gatos? hidraulicos?/g,
+            /cabo de gata/g, /sierra de gata/g, /gato con botas/g, /ojos? de gato/g, /gato negro (wines|vinos)/g,
+            /lenguas? de gato/g, /pasos? de gato/g, /gato felix|felix el gato/g, /\bel gato (volador|cosmico)/g,
+            /hello kitty/g, /doja cat/g, /cat (stevens|power|burglars?|deeley|zingano|eye|eyes|suit|walk)/g, /cat-?(eye|eyes)\b/g,
+            /fat cats?/g, /cats? and mouse/g, /cat-and-mouse/g, /cat (out of|is out of) the bag/g, /raining cats and dogs/g,
+            /cat scans?/g, /cat[ -]?(5|6|7|5e|6a)\b/g, /kitten heels?/g, /(big|black|jungle|arctic|nine) cats? (capital|games|diner|mine)/g,
+            /(musical|broadway|movie|film)[^.]{0,20}\bcats\b/g, /schrodinger'?s cat|gato de schrodinger/g, /cool cats?/g
+        ];
+        const GATO = /\b(gat(?:o|a|os|as|ito|ita|itos|itas|uno|una|unos|unas)|minin[oa]s?|felin[oa]s?|cats?|kitt(?:y|ies|en|ens)|felines?|maine coons?|sphynx|scottish folds?|ragdolls?)\b/g;
+        // Lo que confirma que se habla del animal, y no de un apodo o una metáfora.
+        const CONTEXTO = /\b(mascotas?|veterinari\w+|animal\w*|felin\w+|adop(?:t|c)\w+|protectoras?|arenero|arena|rascador|ronrone\w+|maull\w+|razas?|camadas?|cachorr\w+|colonias?|callejer\w+|rescat\w+|dueñ\w+|duen\w+|tutor\w*|perr[oa]s?|pelaje|bigotes|zarpas?|pienso|esteriliz\w+|microchip|pets?|vets?|veterinar\w+|feline|shelters?|owners?|purr\w*|meow\w*|litter|paws?|breeds?|strays?|feral|rescue\w*|whiskers|spay\w*|dogs?|kitten\w*|adopt\w*|treats?|catnip)\b/;
+
+        function menciones(texto) {
+            let t = sinTildes(texto);
+            FALSOS_GATOS.forEach(re => { t = t.replace(re, ' '); });
+            return (t.match(GATO) || []).length;
+        }
+
         function isCatRelated(article) {
-            const text = (article.title + ' ' + (article.description || '')).toLowerCase();
-            return catKeywords.some(kw => text.includes(kw));
+            // Algunos medios cuelgan al final titulares de otras noticias.
+            const desc = (article.description || '').replace(/(Más información|Lee también|Te puede interesar|Read more|More:)\s*:?.*$/is, '');
+            const cuerpo = desc + ' ' + (article.content || '').replace(/\[\+?\d+ chars\]/, '');
+            const enTitular = menciones(article.title);
+            // El titular habla de gatos y algo confirma que es el animal.
+            if (enTitular > 0) {
+                const todo = sinTildes(article.title + ' ' + cuerpo);
+                return enTitular > 1 || CONTEXTO.test(todo) || menciones(cuerpo) > 0;
+            }
+            // Sin gato en el titular, la entradilla tiene que girar en torno a él:
+            // una mención suelta («un perro y un gato») no basta.
+            const perros = (sinTildes(article.title + ' ' + desc).match(/\b(perr\w+|dogs?|pupp\w+)\b/g) || []).length;
+            return menciones(desc) >= 2 && menciones(desc) > perros;
+        }
+
+        const soloGato = art => menciones(art.title) > 0 && !/\b(perr\w+|dogs?|pupp\w+)\b/.test(sinTildes(art.title));
+
+        // ── Seguridad: las noticias vienen de terceros ───────────────────────────
+        const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        function safeUrl(u) {
+            try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch { return ''; }
         }
 
         const catImages = [
@@ -250,23 +313,27 @@
         const getCatImageUrl = () => catImages[Math.floor(Math.random() * catImages.length)];
 
         // ── Fuentes ──────────────────────────────────────────────────────────────
-        async function fetchFromGNews(lang, page) {
-            try {
-                const query = lang === 'es' ? 'gato OR felino' : 'cat OR feline';
-                const res = await fetch(`${PROXY}/gnews?q=${encodeURIComponent(query)}&lang=${lang}`);
+        // GNews admite una petición por segundo: se ponen en fila.
+        let turnoGNews = Promise.resolve();
+        const pausa = ms => new Promise(ok => setTimeout(ok, ms));
+
+        function fetchFromGNews(lang, tanda) {
+            const pedir = async () => {
+                const url = `${PROXY}/gnews?q=${encodeURIComponent(CONSULTAS[lang][tanda].gnews)}&lang=${lang}`;
+                let res = await fetch(url);
+                if (!res.ok) { await pausa(1300); res = await fetch(url); }
                 if (!res.ok) throw new Error(`GNews failed: ${res.status}`);
                 const data = await res.json();
-                return data.articles?.map(art => ({ ...art, urlToImage: art.image })) || [];
-            } catch (e) {
-                console.error('GNews error:', e);
-                return [];
-            }
+                return (data.articles || []).map(art => ({ ...art, urlToImage: art.image }));
+            };
+            const resultado = turnoGNews.then(pedir).catch(e => { console.error('GNews error:', e); return []; });
+            turnoGNews = resultado.then(() => pausa(1100));
+            return resultado;
         }
 
-        async function fetchFromNewsAPI(lang, page) {
+        async function fetchFromNewsAPI(lang, tanda) {
             try {
-                const query = lang === 'es' ? 'gato OR gatito' : 'cat OR kitten';
-                const res = await fetch(`${PROXY}/newsapi?q=${encodeURIComponent(query)}&lang=${lang}`);
+                const res = await fetch(`${PROXY}/newsapi?q=${encodeURIComponent(CONSULTAS[lang][tanda].newsapi)}&lang=${lang}`);
                 if (!res.ok) throw new Error(`NewsAPI failed: ${res.status}`);
                 const data = await res.json();
                 return data.articles || [];
@@ -299,7 +366,8 @@
                         url:         link,
                         urlToImage:  img,
                         publishedAt: it.querySelector("pubDate, updated, published")?.textContent || "",
-                        source:      { name: fuente }
+                        source:      { name: fuente },
+                        fiable:      SOLO_GATOS.test(new URL(rssUrl).hostname)
                     };
                 });
             }));
@@ -307,38 +375,19 @@
         }
 
         // ── Orquestador ──────────────────────────────────────────────────────────
-        async function fetchAllNews(lang, page) {
-            if (state.rssFallback[lang]) return [];
-
-            const apiResults = await Promise.allSettled([
-                fetchFromGNews(lang, page),
-                fetchFromNewsAPI(lang, page)
+        async function fetchAllNews(lang, tanda) {
+            const lotes = await Promise.all([
+                fetchFromGNews(lang, tanda),
+                fetchFromNewsAPI(lang, tanda),
+                tanda === 0 ? fetchFromRSS(lang) : []
             ]);
-
-            let combined = [];
-            apiResults.forEach(result => {
-                if (result.status === 'fulfilled' && Array.isArray(result.value)) {
-                    combined.push(...result.value);
-                }
-            });
-
-            let unique = combined.filter(art => {
+            return lotes.flat().filter(art => {
                 const id = getArticleId(art);
-                if (!art.title || !art.url || !art.publishedAt || state.seenIds.has(id) || !isCatRelated(art)) {
-                    return false;
-                }
+                if (!art.title || !safeUrl(art.url) || isNaN(new Date(art.publishedAt)) || state.seenIds.has(id)) return false;
+                if (!art.fiable && !isCatRelated(art)) return false;
                 state.seenIds.add(id);
                 return true;
-            });
-
-            // Si las APIs no devuelven nada, activar RSS de respaldo
-            if (unique.length === 0) {
-                console.warn(`APIs sin resultados para '${lang}'. Intentando RSS...`);
-                unique = await fetchFromRSS(lang);
-                state.rssFallback[lang] = true;
-            }
-
-            return unique.sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
+            }).sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
         }
 
         // ── Renderizado ──────────────────────────────────────────────────────────
@@ -365,8 +414,7 @@
         const titularesVistos = [];
         const imagenesVistas = new Set();
 
-        function renderArticles(articles, container, lang) {
-            if (container.querySelector('.loading')) container.innerHTML = '';
+        function renderArticles(articles, container, lang, ultima) {
 
             // Doce medios cuentan el mismo hallazgo: si el titular comparte más del
             // 60% de palabras con uno ya mostrado, se descarta como duplicado.
@@ -388,20 +436,20 @@
                 return art;
             });
 
+            const hayTarjetas = !!container.querySelector('.card');
             if (articles.length === 0) {
-                if (container.innerHTML !== '') {
-                    if (!container.querySelector('.no-more-news')) {
-                        const noMore = document.createElement('div');
-                        noMore.className = 'no-more-news';
-                        noMore.textContent = 'No se encontraron más noticias.';
-                        container.appendChild(noMore);
-                    }
-                } else {
+                if (ultima && !hayTarjetas) {
                     container.innerHTML = '<div class="error-message">No se pudieron cargar noticias. Inténtalo más tarde.</div>';
+                } else if (ultima && !container.querySelector('.no-more-news')) {
+                    container.insertAdjacentHTML('beforeend', '<div class="no-more-news">No hay más noticias por ahora.</div>');
                 }
-                state.allNewsLoaded[lang] = true;
-                updateLoadMoreButton();
                 return;
+            }
+            if (!hayTarjetas) {
+                container.innerHTML = '';
+                // La noticia destacada es la más reciente que hable solo de gatos.
+                const i = articles.findIndex(soloGato);
+                if (i > 0) articles.unshift(...articles.splice(i, 1));
             }
 
             const fragment = document.createDocumentFragment();
@@ -412,23 +460,26 @@
                     lang === 'es' ? 'es-ES' : 'en-US', { dateStyle: 'long' }
                 );
                 const fallback = getCatImageUrl();
+                const url    = escapeHtml(safeUrl(art.url));
+                const titulo = escapeHtml(art.title);
                 const translateBtnHtml = lang === 'en' ? `
                     <button class="translate-btn"
-                            data-title="${(art.title || '').replace(/"/g, '&quot;')}"
-                            data-desc="${(art.description || '').replace(/"/g, '&quot;')}">
+                            data-title="${titulo}"
+                            data-desc="${escapeHtml(art.description)}">
                         <i class="fas fa-language"></i> Traducir
                     </button>` : '';
 
+                // El titular es el enlace; la traducción cambia su texto sin perderlo.
                 card.innerHTML = `
-                    <img src="${art.urlToImage || fallback}" alt="${art.title}" loading="lazy" onerror="this.src='${fallback}'">
+                    <img src="${escapeHtml(safeUrl(art.urlToImage) || fallback)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${fallback}'">
                     <div class="card-content">
                         <span class="date"><i class="fas fa-calendar-alt"></i> ${date}</span>
-                        <h3>${art.title}</h3>
-                        <div class="source"><i class="fas fa-paw"></i> ${art.source?.name || 'Fuente desconocida'}</div>
-                        ${art.description ? `<div class="description">${art.description}</div>` : ''}
+                        <h3><a class="titular" href="${url}" target="_blank" rel="noopener noreferrer">${titulo}</a></h3>
+                        <div class="source"><i class="fas fa-paw"></i> ${escapeHtml(art.source?.name || 'Fuente desconocida')}</div>
+                        ${art.description ? `<div class="description">${escapeHtml(art.description)}</div>` : ''}
                         <div class="card-footer">
                             ${translateBtnHtml}
-                            <a href="${art.url}" target="_blank" rel="noopener noreferrer">
+                            <a href="${url}" target="_blank" rel="noopener noreferrer">
                                 <i class="fas fa-external-link-alt"></i> Leer más
                             </a>
                         </div>
@@ -443,7 +494,7 @@
             const btn = event.target.closest('.translate-btn');
             if (!btn) return;
             const card    = btn.closest('.card');
-            const titleEl = card.querySelector('h3');
+            const titleEl = card.querySelector('.titular');
             const descEl  = card.querySelector('.description');
             btn.disabled  = true;
             btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i>`;
@@ -469,33 +520,32 @@
             DOM.loadMoreBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Cargando...';
 
             const loadForLang = async (lang) => {
-                if (state.allNewsLoaded[lang]) return;
-                const news = await fetchAllNews(lang, state.page[lang]);
-                renderArticles(news, lang === 'es' ? DOM.newsEs : DOM.newsEn, lang);
-                if (news.length > 0 && !state.rssFallback[lang]) {
-                    state.page[lang]++;
-                } else {
-                    state.allNewsLoaded[lang] = true;
+                const contenedor = lang === 'es' ? DOM.newsEs : DOM.newsEn;
+                const antes = contenedor.querySelectorAll('.card').length;
+                while (!state.allNewsLoaded[lang]) {
+                    const news = await fetchAllNews(lang, state.tanda[lang]++);
+                    state.allNewsLoaded[lang] = state.tanda[lang] >= CONSULTAS[lang].length;
+                    renderArticles(news, contenedor, lang, state.allNewsLoaded[lang]);
+                    const ahora = contenedor.querySelectorAll('.card').length;
+                    if (isInitial ? ahora >= MIN_TARJETAS : ahora > antes) break;
                 }
             };
 
-            if (isInitial) {
-                await Promise.all([loadForLang('es'), loadForLang('en')]);
-            } else {
-                if      (state.viewMode === 'es')   await loadForLang('es');
-                else if (state.viewMode === 'en')   await loadForLang('en');
-                else if (state.viewMode === 'both') {
-                    await Promise.all([
-                        DOM.colEs.style.display !== 'none' && loadForLang('es'),
-                        DOM.colEn.style.display !== 'none' && loadForLang('en')
-                    ].filter(Boolean));
-                }
-            }
+            const visibles = state.viewMode === 'both' ? ['es', 'en'] : [state.viewMode];
+            // Al abrir o cambiar de idioma solo se carga lo que aún está vacío.
+            await Promise.all(visibles.filter(l => !isInitial || state.tanda[l] === 0).map(loadForLang));
 
             state.isLoading = false;
             DOM.loadMoreBtn.disabled = false;
             DOM.loadMoreBtn.innerHTML = 'Cargar más';
             updateLoadMoreButton();
+        }
+
+        // Si se cambia de idioma con una carga en marcha, se espera a que acabe.
+        async function cargarVisibles() {
+            while (state.isLoading) await pausa(200);
+            const visibles = state.viewMode === 'both' ? ['es', 'en'] : [state.viewMode];
+            if (visibles.some(l => state.tanda[l] === 0)) await loadNews(true);
         }
 
         function updateLoadMoreButton() {
@@ -519,6 +569,7 @@
             const modes = ['es', 'en', 'both'];
             state.viewMode = modes[(modes.indexOf(state.viewMode) + 1) % modes.length];
             updateView();
+            cargarVisibles();
         });
 
         document.addEventListener('DOMContentLoaded', () => loadNews(true));
